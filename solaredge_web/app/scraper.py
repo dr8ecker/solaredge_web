@@ -79,15 +79,16 @@ ENERGY_UI_STATE = r"""({refreshRequired, selectors}) => {
 }""".replace('SCOPE_RESOLVER', RESOLVE_ENERGY_SCOPE).replace('VISIBLE_ELEMENT', VISIBLE_ELEMENT).replace(
     'ENERGY_QUANTITY', ENERGY_QUANTITY)
 
-# Discover a unique adjacent pair in the verified card scope. Color identifies
-# rendered rectangles only; direction and quantity always come from a tooltip.
-UNLABELLED_BAR_POSITIONS = r"""scope => {
+# Discover a unique adjacent pair or a sole segment in the verified card scope.
+# Color identifies rectangles only; direction and quantity come from a tooltip.
+BAR_POSITIONS = r"""scope => {
   const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
   const all = Array.from(scope.querySelectorAll('*')).slice(0, 300);
   const labels = all.filter(el => visible(el) && /^\d+(?:[.,]\d+)?\s*%$/.test(el.innerText?.trim() || ''));
   const bounds = scope.getBoundingClientRect();
   const targets = new Map();
-  let painted = 0;
+  const painted = new Set();
+  let paintedCount = 0;
   for (const node of all) {
     const svgRect = node instanceof SVGRectElement;
     if (!(node instanceof HTMLElement || svgRect) || !visible(node) || node.closest('[role=tooltip]')) continue;
@@ -96,13 +97,14 @@ UNLABELLED_BAR_POSITIONS = r"""scope => {
     const color = svgRect ? style.fill : gradient ? style.backgroundImage : style.backgroundColor;
     if (style.opacity === '0' || (svgRect && style.fillOpacity === '0') ||
         ['none', 'transparent', 'rgba(0, 0, 0, 0)'].includes(color) ||
-        r.width < 1 || r.height < 8 || r.height > 48 || r.left < bounds.left - 1 ||
+        r.width <= 0 || r.height < 8 || r.height > 48 || r.left < bounds.left - 1 ||
         r.right > bounds.right + 1 || r.top < bounds.top - 1 || r.bottom > bounds.bottom + 1) continue;
-    painted++;
+    const signature = [r.x, r.y, r.width, r.height].map(value => value.toFixed(2)).join(',');
+    painted.add(signature);
+    paintedCount++;
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
     const hit = document.elementFromPoint(x, y);
     if (!hit || !node.contains(hit)) continue;
-    const signature = [r.x, r.y, r.width, r.height].map(value => value.toFixed(2)).join(',');
     const labelled = targets.get(signature)?.labelled || labels.some(label => node.contains(label));
     targets.set(signature, {r, color, labelled, x, y});
   }
@@ -117,10 +119,12 @@ UNLABELLED_BAR_POSITIONS = r"""scope => {
     if (gap < -1 || gap > 3) continue;
     pairs.push([a, b].filter(box => !box.labelled));
   }
-  const single = pairs.length === 0 && boxes.length === 1 && !boxes[0].labelled;
+  // A percent label on the sole bar must not hide it from the 100% check.
+  // An additional painted area also blocks that check if its center cannot be hovered.
+  const single = pairs.length === 0 && boxes.length === 1 && painted.size === 1;
   const selected = single ? boxes : pairs.length === 1 ? pairs[0] : [];
   return {positions: selected.map(({x, y}) => ({x, y, single})),
-          painted, targets: boxes.length, pairs: pairs.length};
+          painted: paintedCount, targets: boxes.length, pairs: pairs.length};
 }"""
 
 
@@ -146,12 +150,12 @@ class SolarEdgeScraper:
                 return name
         return None
 
-    async def unlabelled_bar_energy(self, page, card, card_name, allowed, total):
+    async def bar_energy(self, page, card, card_name, allowed, total):
         await page.mouse.move(0, 0)
         with dashboard_wait('tooltip_dismiss'):
             await page.get_by_role('tooltip').wait_for(state='hidden', timeout=5000)
         await card.scroll_into_view_if_needed(timeout=5000)
-        scan = await card.evaluate(UNLABELLED_BAR_POSITIONS)
+        scan = await card.evaluate(BAR_POSITIONS)
         positions = scan['positions']
         if not positions:
             LOGGER.warning('Energy bar scan in %s: %s', card_name,
@@ -161,18 +165,17 @@ class SolarEdgeScraper:
             await page.mouse.move(0, 0)
             with dashboard_wait('tooltip_dismiss'):
                 await page.get_by_role('tooltip').wait_for(state='hidden', timeout=5000)
-            current = (await card.evaluate(UNLABELLED_BAR_POSITIONS))['positions']
+            current = (await card.evaluate(BAR_POSITIONS))['positions']
             if len(current) != len(positions):
                 continue
             position = current[index]
-            prior = await page.locator('[role=tooltip]').all_text_contents()
             await page.mouse.move(position['x'], position['y'])
             try:
-                await page.wait_for_function(r"""prior => Array.from(document.querySelectorAll('[role=tooltip]')).some(el => {
+                await page.wait_for_function(r"""() => Array.from(document.querySelectorAll('[role=tooltip]')).some(el => {
                   const text = el.innerText.trim();
                   return el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' &&
-                    !prior.some(old => old.trim() === text) && /\d[.,\d\s]*\s*(?:kWh|MWh|Wh)(?!\/)/i.test(text);
-                })""", arg=prior, timeout=5000)
+                    /\d[.,\d\s]*\s*(?:kWh|MWh|Wh)(?!\/)/i.test(text);
+                })""", timeout=5000)
             except PlaywrightTimeoutError:
                 continue
             tooltip = page.get_by_role('tooltip')
@@ -364,7 +367,7 @@ class SolarEdgeScraper:
                         el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' &&
                         /^\d+(?:[.,]\d+)?\s*%$/.test(el.innerText?.trim() || ''));
                       return labels || (BAR_POSITIONS)(scope).positions.length > 0;
-                    }""".replace('BAR_POSITIONS', UNLABELLED_BAR_POSITIONS),
+                    }""".replace('BAR_POSITIONS', BAR_POSITIONS),
                         arg=selector, timeout=1500)
                 except PlaywrightTimeoutError:
                     pass
@@ -394,17 +397,21 @@ class SolarEdgeScraper:
             # production quantity, including its resolution, if the second
             # label is absent. Unknown tooltips remain errors. Require an import
             # and a matching consumption total; never derive it from percent.
+            labelled_fields = set(parts)
             for key in allowed - parts.keys():
                 if key == 'self_consumption_energy' and key in quantities and not unrecognized_tooltip_count:
                     parts[key] = quantities[key]
             bar_candidate_count, bar_fields = None, []
             if not allowed <= parts.keys() and not unrecognized_tooltip_count:
-                bar_parts, bar_candidate_count, bar_unknown, bar_fields = await self.unlabelled_bar_energy(
+                bar_parts, bar_candidate_count, bar_unknown, bar_fields = await self.bar_energy(
                     page, card, card_name, allowed, total)
+                for key in labelled_fields & bar_parts.keys():
+                    if parts[key].value != bar_parts[key].value:
+                        raise ParseError('Tooltip is ambiguous', field=card_name)
                 parts.update(bar_parts)
                 unrecognized_tooltip_count += bar_unknown
                 if bar_parts:
-                    LOGGER.info('Energy tooltip read from an unlabelled bar in %s: %s', card_name, ', '.join(sorted(bar_parts)))
+                    LOGGER.info('Energy distribution recovered from bar tooltips in %s: %s', card_name, ', '.join(sorted(bar_parts)))
             if not allowed <= parts.keys():
                 message = "Distribution labels missing; no zero assumed" if label_count == 0 else "Distribution energy incomplete; run discovery"
                 raise ParseError(message, field=card_name,

@@ -17,6 +17,7 @@ from .files import write_private_json
 from .health import HealthManager
 from .logging_config import configure_logging
 from .diagnostics import failure_details, runtime_details
+from .schedule import wait_for_poll
 
 LOGGER = logging.getLogger(__name__)
 BACKOFF = (10, 30, 60, 120, 300)
@@ -122,7 +123,7 @@ async def run(config: Config, *, once: bool = False) -> int:
                 failures += 1
                 # Playwright exception messages may contain URLs with tokens or
                 # input values. Log only their class, never repr/traceback.
-                LOGGER.warning("Browser page-load failed (%s); retry with bounded backoff", type(error).__name__)
+                LOGGER.warning("Browser page-load failed (%s)", type(error).__name__)
                 LOGGER.warning('Browser failure details: %s', {**failure_details(error), 'stage':browser.stage, **runtime_details()})
                 health.update(
                     status="error", consecutive_failures=failures,
@@ -131,7 +132,11 @@ async def run(config: Config, *, once: bool = False) -> int:
                 if once:
                     return 1
                 await browser.idle()
-                await wait_or_stop(stop, retry_delay(failures), health)
+                if failures >= config.max_retries:
+                    LOGGER.warning("Consecutive page-load failures reached max_retries; waiting for the next regular poll")
+                    await wait_for_poll(stop, config.poll_interval, config.site_timezone, health)
+                else:
+                    await wait_or_stop(stop, retry_delay(failures), health)
     finally:
         try:
             await browser.close()

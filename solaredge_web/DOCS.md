@@ -55,7 +55,7 @@ history_import: true
 | `mqtt_tls` | TLS mit Zertifikatsprüfung für manuelle Broker |
 | `mqtt_discovery_prefix` | Muss zur MQTT-Integration passen |
 | `page_timeout` | Pro Browseraktion, Millisekunden, 5000–120000; Standard 60000 |
-| `max_retries` | Fehlversuche bis SolarEdge-Sensoren unavailable werden, 1–10 |
+| `max_retries` | Aufeinanderfolgende Fehlversuche bis zum Wechsel auf reguläre Abruftermine und zur Kennzeichnung der SolarEdge-Sensoren als unavailable, 1–10 |
 | `site_timezone` | Anlagenzeitzone; muss zu SolarEdges Heute-Datum passen |
 | `history_import` | Tagesgenaue HA-Statistiken über Supervisor importieren; Standard true |
 | `history_days` | Maximal nachgeholte Ausfalltage, 1–31; Standard 7 |
@@ -161,7 +161,7 @@ Bei Validierungsfehlern und Timeouts während der Anlagenwahl oder beim Auslesen
 
 ## Fehler und Session
 
-Browserfehler erhalten begrenzten Backoff von 10, 30, 60, 120 bis 300 Sekunden. Einzelne Fehler löschen keine Sensoren und senden keine Nullen. Nach `max_retries` oder zu alten Daten werden SolarEdge-Sensoren unavailable. MQTT nutzt retained Discovery/States, individuelle Feldgültigkeit, Last-Will und automatische Wiederverbindung.
+Bis `max_retries` wartet der Scraper nach einem Abruffehler mit einem Backoff von 10, 30, 60, 120 oder höchstens 300 Sekunden. Sobald die Fehlergrenze erreicht ist, versucht er es zum nächsten regulären Abruftermin erneut und bleibt bis zum nächsten Erfolg bei diesen Terminen. Bei Erreichen der Fehlergrenze oder zu alten Daten werden SolarEdge-Sensoren unavailable. MQTT nutzt retained Discovery/States, individuelle Feldgültigkeit, Last-Will und automatische Wiederverbindung.
 
 Bei einem HTTP-429-Limit im Monitoring-Aufruf pausiert der normale Modus mindestens 30 Minuten.
 
@@ -179,7 +179,7 @@ Bleibt ein Login-Timeout bestehen, enthält `Login UI state` ausschließlich fes
 
 Bei geänderter Webseite zuerst Discovery-Berichte prüfen. Fehlende/unparsebare Felder werden unavailable; bei einem kompletten fehlgeschlagenen Abruf bleiben vorherige Werte innerhalb der Fehler-Toleranz erhalten. Nie Parsingfehler als Null interpretieren.
 
-Healthcheck: Prozess, Heartbeat, Browser, Alter des letzten erfolgreichen Abrufs und MQTT. Kurze Start-Schonfrist. `health.json` und `last_scrape.json` enthalten keine Zugangsdaten.
+Der Docker-Healthcheck prüft, ob der Add-on-Prozess aktiv ist und einen aktuellen Heartbeat schreibt. Der Zustand von Browser und MQTT sowie der Zeitpunkt des letzten erfolgreichen Abrufs bleiben in `health.json` sichtbar. Die MQTT-Diagnose zeigt die Datenaktualität über `data_freshness`. `health.json` und `last_scrape.json` enthalten keine Zugangsdaten.
 
 Ab 0.2.1 nennt `Dashboard failure details` die Ausführungsphase, eine sichere Fehlerkategorie und bekannte Netzwerkcodes (z.B. `ERR_NAME_NOT_RESOLVED` für DNS), sowie Architektur, gegebenenfalls Container-Speicherlimit und OOM-Kill-Zähler. Die Login-Phasen unterscheiden Session-Prüfung, Navigation, Formularladen, Ausfüllen, Absenden und Ergebnisprüfung. `monitoring_ui_wait` bedeutet, dass die erwartete Seitenoberfläche nicht rechtzeitig erschien; dies allein bestätigt weder eine abgelaufene Session noch falsche Zugangsdaten. Rohe Playwright-Meldungen und URLs werden nicht geloggt. Ein fehlgeschlagenes Entladen der Seite beendet den Retry-Ablauf nicht; der defekte Browser wird geschlossen und beim nächsten Versuch neu gestartet.
 

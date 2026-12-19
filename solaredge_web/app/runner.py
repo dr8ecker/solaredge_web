@@ -252,7 +252,11 @@ async def run_normal(config, *, once=False):
                 if once:
                     return 1
                 await browser.idle()
-                await wait_or_stop(stop, retry_delay(failures), health)
+                if failures >= config.max_retries:
+                    LOGGER.warning('Consecutive dashboard failures reached max_retries; waiting for the next regular poll')
+                    await wait_for_poll(stop, config.poll_interval, config.site_timezone, health)
+                else:
+                    await wait_or_stop(stop, retry_delay(failures), health)
             finally:
                 for task in (loading, stopping):
                     if not task.done():

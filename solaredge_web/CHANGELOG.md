@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.19
+
+- Der Docker-Healthcheck prüft den Add-on-Prozess und seinen Heartbeat. Datenalter, Browser- und MQTT-Verbindung bleiben in der Diagnose sichtbar.
+- Nach `max_retries` aufeinanderfolgenden Abruffehlern wartet der Scraper bis zum nächsten regulären Abruftermin. Schnelle Wiederholungen werden erst nach einem erfolgreichen Abruf wieder möglich.
+- Auch ein beschriftetes einzelnes 100-%-Segment kann die vollständige Aufteilung der Produktionsenergie belegen. Dazu muss seine Tooltip-Menge dem Kartengesamtwert entsprechen und es darf keine weitere sichtbare Balkenfläche geben. Unvollständige Messreihen werden als Fehler behandelt.
+
 ## 0.3.18
 
 - Übereinanderliegende Elemente mit identischer Balkenfläche zählen als ein Hover-Ziel. Vor der Suche scrollt der Browser die Energiekarte ins Sichtfeld.

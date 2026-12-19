@@ -257,6 +257,36 @@ class ScraperBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sample.values['grid_export_energy'], 5)
         self.assertEqual(sample.values['self_consumption_energy'], 5)
 
+    async def test_labelled_single_segment_proves_zero_export_at_display_precision(self):
+        await self.all_bars_without_labels()
+        production = self.browser.page.locator('#distribution-component-produktion')
+        await production.locator('[data-tip]').evaluate_all('''([exportBar, selfUse]) => {
+          exportBar.remove();
+          selfUse.textContent = '100%';
+          selfUse.dataset.tip = 'Ins Gebäude: 10 kWh';
+          selfUse.onmouseenter = () => {
+            const tooltip = document.querySelector('[role=tooltip]');
+            tooltip.textContent = '100% ' + selfUse.dataset.tip;
+            tooltip.style.display = 'block';
+          };
+          document.querySelector('#distribution-component-verbrauch [data-tip]').dataset.tip = 'Vom Netz: 0 kWh';
+          document.querySelector('#distribution-component-verbrauch [data-tip]:last-child').dataset.tip = 'Aus PV-Energie: 10 kWh';
+        }''')
+        sample = await self.scraper.day_energy(self.browser.page, self.day)
+        self.assertEqual(sample.values['grid_export_energy'], 0)
+        self.assertEqual(sample.values['self_consumption_energy'], 10)
+
+        # A tiny painted segment with no reachable tooltip makes the displayed
+        # 100% insufficient, even when the displayed energies are identical.
+        await production.locator('[data-tip]').evaluate('''selfUse => {
+          const other = document.createElement('span');
+          other.style.cssText = 'width:0.5px;height:28px;background:orange;pointer-events:none';
+          selfUse.before(other);
+        }''')
+        with self.assertRaises(ParseError) as caught:
+            await self.scraper.day_energy(self.browser.page, self.day)
+        self.assertEqual(caught.exception.missing_fields, ('grid_export_energy',))
+
     async def test_duplicate_directions_on_two_unlabelled_segments_are_rejected(self):
         await self.all_bars_without_labels()
         await self.browser.page.locator('#distribution-component-verbrauch [data-tip]').evaluate_all('els=>els.forEach(el=>el.dataset.tip="Vom Netz: 5 kWh")')

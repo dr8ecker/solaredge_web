@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app.config import Config
 from app.health import HealthManager, healthy
@@ -22,32 +23,30 @@ class HealthLoggingTests(unittest.TestCase):
             self.assertNotIn(secret, result)
         self.assertEqual(json.loads(result)["level"], "ERROR")
 
-    def test_health_tolerates_one_failure_then_expires(self):
+    def test_health_ignores_stale_data_but_rejects_stale_heartbeat(self):
         with tempfile.TemporaryDirectory() as directory:
-            manager = HealthManager(Config(mode='smoke_test', data_dir=Path(directory)))
+            manager = HealthManager(Config(data_dir=Path(directory)))
             moment = time.time()
-            manager.update(status="page_loaded", browser_connected=True, last_page_success=moment)
+            manager.update(status="error", last_scrape_success=moment - 86400,
+                           consecutive_failures=manager.snapshot["max_retries"])
             self.assertTrue(healthy(manager.path, now=moment + 1))
-            manager.update(status="error", consecutive_failures=1)
-            self.assertTrue(healthy(manager.path, now=moment + 1))
-            manager.update(heartbeat_at=moment)
-            self.assertFalse(healthy(manager.path, now=moment + 2000))
+            self.assertFalse(healthy(manager.path, now=moment + 1000))
 
-    def test_health_rejects_dead_browser_and_stopped_process(self):
+    def test_health_rejects_dead_and_offline_processes(self):
         with tempfile.TemporaryDirectory() as directory:
-            manager = HealthManager(Config(mode='smoke_test', data_dir=Path(directory)))
-            manager.update(last_page_success=time.time(), browser_connected=False)
-            self.assertFalse(healthy(manager.path))
+            manager = HealthManager(Config(data_dir=Path(directory)))
+            manager.update()
+            with patch('app.health.process_alive', return_value=False):
+                self.assertFalse(healthy(manager.path))
             manager.update(status="offline")
             self.assertFalse(healthy(manager.path))
 
-    def test_health_accepts_startup_grace_but_not_forever(self):
+    def test_health_accepts_retrying_without_first_success_browser_or_mqtt(self):
         with tempfile.TemporaryDirectory() as directory:
-            manager = HealthManager(Config(mode='smoke_test', data_dir=Path(directory)))
-            manager.update()
+            manager = HealthManager(Config(data_dir=Path(directory)))
+            manager.update(started_at=time.time() - 3600, status="error",
+                           browser_connected=False, mqtt_connected=False)
             self.assertTrue(healthy(manager.path))
-            manager.update(started_at=time.time() - 301)
-            self.assertFalse(healthy(manager.path))
 
     def test_backoff_is_bounded(self):
         self.assertEqual([retry_delay(n) for n in range(1, 6)], [10, 30, 60, 120, 300])
@@ -61,6 +60,5 @@ class HealthLoggingTests(unittest.TestCase):
                            browser_connected=True, mqtt_connected=True)
             self.assertTrue(healthy(manager.path, now=moment+1))
             manager.update(browser_connected=False)
-            self.assertFalse(healthy(manager.path, now=moment+1))
-            manager.update(browser_connected=True)
+            self.assertTrue(healthy(manager.path, now=moment+1))
             self.assertFalse(healthy(manager.path, now=moment+301))

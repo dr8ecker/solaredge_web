@@ -3,6 +3,7 @@ import asyncio
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -126,6 +127,39 @@ class BrowserRecoveryTests(unittest.IsolatedAsyncioTestCase):
         result=await self.manager.load_monitoring()
         self.assertTrue(result['signals']['welcome_visible'])
         self.assertIsNone(result['http_status'])
+
+    async def test_persistent_failures_poll_on_regular_slots_after_limit(self):
+        config = replace(self.manager.config, max_retries=2)
+        browser = Mock(usable=True, connected=True, stage='not_started', page_crashed=False,
+                       idle=AsyncMock(), close=AsyncMock())
+        login = Mock(ensure=AsyncMock(side_effect=Error('Browser failed')))
+        publisher = Mock(connected=True, start=AsyncMock(), close=AsyncMock())
+        delays, failures_at_poll = [], []
+
+        async def wait(stop, seconds, health):
+            if seconds == 10:
+                await stop.wait()
+            else:
+                delays.append(seconds)
+
+        async def wait_for_poll(stop, interval, timezone_name, health):
+            self.assertEqual(interval, config.poll_interval)
+            self.assertEqual(timezone_name, config.site_timezone)
+            failures_at_poll.append(health.snapshot['consecutive_failures'])
+            if len(failures_at_poll) == 2:
+                stop.set()
+
+        with (patch('app.runner.BrowserManager', return_value=browser),
+              patch('app.runner.SolarEdgeLogin', return_value=login),
+              patch('app.runner.MqttPublisher', return_value=publisher),
+              patch('app.main.retry_delay', return_value=11),
+              patch('app.main.wait_or_stop', side_effect=wait),
+              patch('app.runner.wait_for_poll', side_effect=wait_for_poll)):
+            self.assertEqual(await asyncio.wait_for(run_normal(config), 5), 0)
+        self.assertEqual(delays, [11])
+        self.assertEqual(failures_at_poll, [2, 3])
+        self.assertEqual(login.ensure.await_count, 3)
+        self.assertEqual(publisher.unavailable.call_count, 2)
 
     async def test_navigation_waits_for_a_visible_exact_plant_match(self):
         await self.manager.start()
