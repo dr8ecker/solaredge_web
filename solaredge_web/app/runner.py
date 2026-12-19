@@ -93,12 +93,14 @@ async def run_normal(config, *, once=False):
             raise ValueError('Day changed during scrape; retry before updating counters')
         required = set(ledger.needed_days(today))
         if required:
+            browser.stage = 'historical_scrape'
             day = today
             while day > min(required):
                 day -= timedelta(days=1)
                 await scraper.previous_day(page, day)
                 if day in required:
                     samples.append(await scraper.day_energy(page, day))
+            browser.stage = 'dashboard_scrape'
         totals, warnings = ledger.apply(samples, observed_at=observed_at)
         values = {k:v for k,v in live.values.items() if k != 'scraped_at'}
         values.update(totals, **daily_values(samples[0]), energy_date=today.isoformat(),
@@ -230,7 +232,7 @@ async def run_normal(config, *, once=False):
                 if details['kind'] in {'validation', 'timeout'}:
                     signature = (browser.stage, details['kind'], details.get('reason'), details.get('field'),
                                  tuple(details.get('missing_fields', ())))
-                    if (browser.stage in {'plant_navigation', 'dashboard_scrape'} and browser.usable
+                    if (browser.stage in {'plant_navigation', 'dashboard_scrape', 'historical_scrape'} and browser.usable
                             and signature not in reported_failures):
                         try:
                             # Preserve the failed UI before idle discards it. One

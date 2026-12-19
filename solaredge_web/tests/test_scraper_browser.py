@@ -63,6 +63,35 @@ class ScraperBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sample.values['grid_export_energy'],5)
         self.assertEqual(sample.values['self_consumption_energy'],5)
 
+    async def test_duplicate_tooltip_markup_requires_identical_visible_readings(self):
+        for hover in ('percentage', 'bar'):
+            with self.subTest(hover=hover):
+                if hover == 'percentage':
+                    await self.fixture()
+                else:
+                    await self.all_bars_without_labels()
+                page = self.browser.page
+                await page.locator('#distribution-component-produktion [data-tip]').first.evaluate('''segment => {
+                  const original = document.querySelector('[role=tooltip]');
+                  const copy = document.createElement('div');
+                  copy.setAttribute('role', 'tooltip');
+                  copy.style.display = 'none';
+                  document.body.append(copy);
+                  segment.addEventListener('mouseenter', () => {
+                    copy.textContent = copy.dataset.override || original.innerText;
+                    copy.style.display = 'block';
+                  });
+                  segment.addEventListener('mouseleave', () => { copy.style.display = 'none'; });
+                }''')
+                sample = await self.scraper.day_energy(page, self.day)
+                self.assertEqual(sample.values['grid_export_energy'], 5)
+                await page.locator('[role=tooltip]').last.evaluate(
+                    '(el, percent) => el.dataset.override = percent + " Ins Netz: 9 kWh"',
+                    '50%' if hover == 'percentage' else '40%')
+                with self.assertRaises(ParseError) as caught:
+                    await self.scraper.day_energy(page, self.day)
+                self.assertEqual(caught.exception.reason, 'tooltip_ambiguous')
+
     async def test_from_solar_consumption_label_reads_explicit_energy(self):
         # English wording observed in the user's screenshot; quantities are
         # synthetic tooltip values, not inferred from the rounded percentages.

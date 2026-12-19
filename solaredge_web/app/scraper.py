@@ -160,10 +160,36 @@ class SolarEdgeScraper:
                 return name
         return None
 
+    async def read_energy_tooltip(self, page, card_name, *, percent=None):
+        # Use the same selection for readiness and extraction. Nested role
+        # elements can render identical content, while unrelated tooltip
+        # content need not belong to this hover.
+        matches = await page.wait_for_function(r"""percent => {
+          const texts = new Set();
+          for (const el of document.querySelectorAll('[role=tooltip]')) {
+            if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
+            const text = el.innerText.trim().replace(/\s+/gu, ' ');
+            const matches = percent === null ? ENERGY_QUANTITY : text.startsWith(percent + ' ');
+            if (matches) texts.add(text);
+          }
+          return texts.size ? Array.from(texts) : false;
+        }""".replace('ENERGY_QUANTITY', ENERGY_QUANTITY + '.test(text)'),
+            arg=percent, timeout=5000)
+        try:
+            texts = await matches.json_value()
+        finally:
+            await matches.dispose()
+        if len(texts) != 1:
+            LOGGER.warning('Multiple matching energy tooltips in %s during %s hover',
+                           card_name, 'bar' if percent is None else 'percentage')
+            raise ParseError('Tooltip is ambiguous', field=card_name)
+        return texts[0]
+
     async def bar_energy(self, page, card, card_name, allowed, total):
+        visible_tooltip = page.locator('[role=tooltip]').filter(visible=True).first
         await page.mouse.move(0, 0)
         with dashboard_wait('tooltip_dismiss'):
-            await page.get_by_role('tooltip').wait_for(state='hidden', timeout=5000)
+            await visible_tooltip.wait_for(state='hidden', timeout=5000)
         await card.scroll_into_view_if_needed(timeout=5000)
         scan = await card.evaluate(BAR_POSITIONS)
         positions = scan['positions']
@@ -174,31 +200,23 @@ class SolarEdgeScraper:
         for index in range(len(positions)):
             await page.mouse.move(0, 0)
             with dashboard_wait('tooltip_dismiss'):
-                await page.get_by_role('tooltip').wait_for(state='hidden', timeout=5000)
+                await visible_tooltip.wait_for(state='hidden', timeout=5000)
             current = (await card.evaluate(BAR_POSITIONS))['positions']
             if len(current) != len(positions):
                 continue
             position = current[index]
             await page.mouse.move(position['x'], position['y'])
             try:
-                await page.wait_for_function(r"""() => Array.from(document.querySelectorAll('[role=tooltip]')).some(el => {
-                  const text = el.innerText.trim();
-                  return el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' &&
-                    /\d[.,\d\s]*\s*(?:kWh|MWh|Wh)(?!\/)/i.test(text);
-                })""", timeout=5000)
+                text = await self.read_energy_tooltip(page, card_name)
             except PlaywrightTimeoutError:
                 continue
-            tooltip = page.get_by_role('tooltip')
-            if await tooltip.count() != 1:
-                raise ParseError('Tooltip is ambiguous', field=card_name)
-            text = await tooltip.inner_text()
             key = self.energy_key(text, allowed)
             if key is None:
                 unknown += 1
             else:
                 fields.append(key)
                 if key in parts:
-                    raise ParseError('Tooltip is ambiguous', field=card_name)
+                    raise ParseError('Multiple bar segments report the same energy direction', field=card_name)
                 parts[key] = ValueParser.parse(text, 'kWh', field=key)
                 if (position['single'] and re.match(r'^\s*100(?:[.,]0+)?\s*%', text)
                         and parts[key].value == total.value):
@@ -327,7 +345,7 @@ class SolarEdgeScraper:
             LOGGER.warning('Energy distribution labels incomplete in %s; widening browser to 1920 px for one tooltip retry', error.field)
             await page.mouse.move(0, 0)
             with dashboard_wait('tooltip_dismiss'):
-                await page.get_by_role('tooltip').wait_for(state='hidden', timeout=5000)
+                await page.locator('[role=tooltip]').filter(visible=True).first.wait_for(state='hidden', timeout=5000)
             await page.set_viewport_size({**viewport, 'width': 1920})
             await page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
             await self.wait_energy(page)
@@ -384,20 +402,17 @@ class SolarEdgeScraper:
                 label_count = await labels.count()
             parts = {}
             unrecognized_tooltip_count = 0
+            visible_tooltip = page.locator('[role=tooltip]').filter(visible=True).first
             for label in await labels.all():
                 # Dismiss the previous tooltip even when both portions say 50%.
                 await page.mouse.move(0, 0)
                 with dashboard_wait('tooltip_dismiss'):
-                    await page.get_by_role('tooltip').wait_for(state='hidden', timeout=5000)
-                percent = (await label.inner_text()).strip()
+                    await visible_tooltip.wait_for(state='hidden', timeout=5000)
+                percent = ' '.join((await label.inner_text()).split())
                 with dashboard_wait('tooltip_hover'):
                     await label.hover()
                 with dashboard_wait('percentage_tooltip'):
-                    await page.wait_for_function("percent => Array.from(document.querySelectorAll('[role=tooltip]')).some(el => el.getClientRects().length && el.innerText.trim().startsWith(percent + ' '))", arg=percent, timeout=5000)
-                tooltip = page.get_by_role('tooltip')
-                if await tooltip.count() != 1:
-                    raise ParseError("Tooltip is ambiguous", field=card_name)
-                text = await tooltip.inner_text()
+                    text = await self.read_energy_tooltip(page, card_name, percent=percent)
                 key = self.energy_key(text, allowed)
                 if key:
                     parts[key] = ValueParser.parse(text, 'kWh', field=key)
@@ -417,7 +432,7 @@ class SolarEdgeScraper:
                     page, card, card_name, allowed, total)
                 for key in labelled_fields & bar_parts.keys():
                     if parts[key].value != bar_parts[key].value:
-                        raise ParseError('Tooltip is ambiguous', field=card_name)
+                        raise ParseError('Percentage and bar tooltip readings conflict', field=card_name)
                 parts.update(bar_parts)
                 unrecognized_tooltip_count += bar_unknown
                 if bar_parts:

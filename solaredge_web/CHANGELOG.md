@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.21
+
+- Die Tooltip-Auslesung verwendet dieselben sichtbaren Elemente für die Wartebedingung und die Messwertauswahl. Mehrfach gerenderter identischer Text zählt einmal. Widersprüchliche Angaben bleiben ein Fehler.
+- Das Log unterscheidet Fehler beim heutigen Abruf und bei historischen Tagen sowie die Ursachen mehrdeutiger Tooltip-Angaben.
+
 ## 0.3.20
 
 - Bei genau zwei erreichbaren Balkenflächen prüft der Scraper auch dann Tooltips, wenn die Flächen kein direkt benachbartes Paar bilden. Richtung und kWh-Menge müssen aus dem Tooltip hervorgehen. Aus dieser Ersatzsuche wird kein Nullwert abgeleitet.

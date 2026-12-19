@@ -22,6 +22,8 @@ class ParseError(ValueError):
         'Grid direction ambiguous or missing a quantity': 'grid_direction_ambiguous',
         'Distribution labels missing; no zero assumed': 'distribution_labels_missing',
         'Tooltip is ambiguous': 'tooltip_ambiguous',
+        'Multiple bar segments report the same energy direction': 'tooltip_direction_duplicate',
+        'Percentage and bar tooltip readings conflict': 'tooltip_readings_conflict',
         'Distribution energy incomplete; run discovery': 'distribution_energy_incomplete',
         'Distribution does not match displayed total': 'distribution_total_mismatch',
         'Production and consumption self-use disagree': 'self_consumption_mismatch',
