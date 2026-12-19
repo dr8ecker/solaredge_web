@@ -79,8 +79,8 @@ ENERGY_UI_STATE = r"""({refreshRequired, selectors}) => {
 }""".replace('SCOPE_RESOLVER', RESOLVE_ENERGY_SCOPE).replace('VISIBLE_ELEMENT', VISIBLE_ELEMENT).replace(
     'ENERGY_QUANTITY', ENERGY_QUANTITY)
 
-# Discover a unique adjacent pair or a sole segment in the verified card scope.
-# Color identifies rectangles only; direction and quantity come from a tooltip.
+# Find hover targets within the verified card. Color identifies rectangles
+# only; direction and quantity come from a tooltip.
 BAR_POSITIONS = r"""scope => {
   const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
   const all = Array.from(scope.querySelectorAll('*')).slice(0, 300);
@@ -122,7 +122,17 @@ BAR_POSITIONS = r"""scope => {
   // A percent label on the sole bar must not hide it from the 100% check.
   // An additional painted area also blocks that check if its center cannot be hovered.
   const single = pairs.length === 0 && boxes.length === 1 && painted.size === 1;
-  const selected = single ? boxes : pairs.length === 1 ? pairs[0] : [];
+  const unlabelled = boxes.filter(box => !box.labelled);
+  let selected = [];
+  if (single) {
+    selected = boxes;
+  } else if (pairs.length === 1) {
+    selected = pairs[0];
+  } else if (pairs.length === 0 && boxes.length === 2) {
+    // A gap or layered rendering can prevent pair detection. Probe only these
+    // unlabelled targets and require a tooltip to name the missing direction.
+    selected = unlabelled;
+  }
   return {positions: selected.map(({x, y}) => ({x, y, single})),
           painted: paintedCount, targets: boxes.length, pairs: pairs.length};
 }"""

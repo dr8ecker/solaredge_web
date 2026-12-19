@@ -257,6 +257,26 @@ class ScraperBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sample.values['grid_export_energy'], 5)
         self.assertEqual(sample.values['self_consumption_energy'], 5)
 
+    async def test_separated_production_segments_read_explicit_export(self):
+        await self.all_bars_without_labels()
+        await self.browser.page.locator('#distribution-component-produktion [data-tip]').evaluate_all('''([exportBar, selfUse]) => {
+          selfUse.textContent = '60%';
+          selfUse.style.marginLeft = '8px';
+          const fill = document.createElement('span');
+          fill.style.cssText = 'display:block;width:100%;height:100%;background:cyan';
+          exportBar.append(fill);
+        }''')
+        sample = await self.scraper.day_energy(self.browser.page, self.day)
+        self.assertEqual(sample.values['grid_export_energy'], 5)
+        self.assertEqual(sample.values['self_consumption_energy'], 5)
+
+        await self.browser.page.locator('[data-tip="Ins Netz: 5 kWh"]').evaluate('''el => {
+          el.dataset.tip = 'Ins Gebäude: 5 kWh';
+        }''')
+        with self.assertRaises(ParseError) as caught:
+            await self.scraper.day_energy(self.browser.page, self.day)
+        self.assertEqual(caught.exception.missing_fields, ('grid_export_energy',))
+
     async def test_labelled_single_segment_proves_zero_export_at_display_precision(self):
         await self.all_bars_without_labels()
         production = self.browser.page.locator('#distribution-component-produktion')

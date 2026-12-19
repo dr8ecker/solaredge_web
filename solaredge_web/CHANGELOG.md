@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.20
+
+- Bei genau zwei erreichbaren Balkenflächen prüft der Scraper auch dann Tooltips, wenn die Flächen kein direkt benachbartes Paar bilden. Richtung und kWh-Menge müssen aus dem Tooltip hervorgehen. Aus dieser Ersatzsuche wird kein Nullwert abgeleitet.
+
 ## 0.3.19
 
 - Der Docker-Healthcheck prüft den Add-on-Prozess und seinen Heartbeat. Datenalter, Browser- und MQTT-Verbindung bleiben in der Diagnose sichtbar.
