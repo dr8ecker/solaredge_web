@@ -45,6 +45,8 @@ class EnergyLedger:
             raise LedgerError('Energy ledger belongs to another configured plant/account')
         if state['last_day']:
             date.fromisoformat(state['last_day'])
+        for day in state['gaps']:
+            date.fromisoformat(day)
         for key in ENERGY_KEYS:
             value = Decimal(state['carry'][key])
             if not value.is_finite() or value < 0:
@@ -86,13 +88,19 @@ class EnergyLedger:
         if today < last:
             raise LedgerError('UI date moved backwards; check site_timezone')
         # Re-read yesterday to catch a late final meter upload/correction.
-        start = max(last, today - timedelta(days=self.config.history_days))
+        boundary = today - timedelta(days=self.config.history_days)
+        gaps = map(date.fromisoformat, self.state['gaps'])
+        needed = {day for day in gaps if boundary <= day < today}
+        start = max(last, boundary)
         if today == last:
             yesterday = today - timedelta(days=1)
-            return [yesterday] if yesterday.isoformat() in self.state['days'] else []
-        return [start + timedelta(days=i) for i in range((today-start).days)]
+            if yesterday.isoformat() in self.state['days']:
+                needed.add(yesterday)
+        else:
+            needed.update(start + timedelta(days=i) for i in range((today-start).days))
+        return sorted(needed)
 
-    def apply(self, samples, *, observed_at=None):
+    def apply(self, samples, *, observed_at=None, pending_days=()):
         if not samples:
             raise LedgerError('No energy samples')
         new = copy.deepcopy(self.state)
@@ -103,12 +111,13 @@ class EnergyLedger:
                 raise LedgerError('Observation date differs from SolarEdge day')
         previous = date.fromisoformat(new['last_day']) if new['last_day'] else None
         available = {s.day for s in samples}
+        gaps = set(new['gaps'])
         if previous and today > previous:
             for i in range((today-previous).days):
                 day = previous + timedelta(days=i)
                 if day not in available:
-                    if day.isoformat() not in new['gaps']:
-                        new['gaps'].append(day.isoformat())
+                    gaps.add(day.isoformat())
+        gaps.update(day.isoformat() for day in pending_days)
         for sample in samples:
             if set(sample.values) != set(ENERGY_KEYS):
                 raise LedgerError('Incomplete daily energy sample')
@@ -123,8 +132,8 @@ class EnergyLedger:
                     warnings.append(key + ': displayed daily energy decreased; previous maximum retained')
                 row[key] = str(max(value, previous_value))
             new['days'][sample.day.isoformat()] = row
-            if sample.day.isoformat() in new['gaps']:
-                new['gaps'].remove(sample.day.isoformat())
+            gaps.discard(sample.day.isoformat())
+        new['gaps'] = sorted(gaps)
         new['last_day'] = today.isoformat()
         if observed_at is not None:
             stamp = observed_at.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0).isoformat()

@@ -20,6 +20,7 @@ from .login import SolarEdgeLogin, ManualLoginRequired, AuthenticationError, Ter
 from .mqtt import MqttPublisher
 from .navigator import SolarEdgeNavigator
 from .scraper import SolarEdgeScraper
+from .parser import ParseError
 from .schedule import wait_for_poll
 from .diagnostics import failure_details, runtime_details
 
@@ -92,6 +93,7 @@ async def run_normal(config, *, once=False):
         if observed_at.astimezone(ZoneInfo(config.site_timezone)).date() != today:
             raise ValueError('Day changed during scrape; retry before updating counters')
         required = set(ledger.needed_days(today))
+        pending_days = []
         if required:
             browser.stage = 'historical_scrape'
             day = today
@@ -99,9 +101,15 @@ async def run_normal(config, *, once=False):
                 day -= timedelta(days=1)
                 await scraper.previous_day(page, day)
                 if day in required:
-                    samples.append(await scraper.day_energy(page, day))
+                    try:
+                        samples.append(await scraper.day_energy(page, day))
+                    except ParseError as error:
+                        await check_challenge(page)
+                        pending_days.append(day)
+                        LOGGER.warning('Historical energy for %s deferred: %s', day.isoformat(),
+                                       failure_details(error))
             browser.stage = 'dashboard_scrape'
-        totals, warnings = ledger.apply(samples, observed_at=observed_at)
+        totals, warnings = ledger.apply(samples, observed_at=observed_at, pending_days=pending_days)
         values = {k:v for k,v in live.values.items() if k != 'scraped_at'}
         values.update(totals, **daily_values(samples[0]), energy_date=today.isoformat(),
                       energy_gap_count=len(ledger.state['gaps']))

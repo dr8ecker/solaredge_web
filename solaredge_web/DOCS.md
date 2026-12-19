@@ -96,7 +96,7 @@ Alle folgenden Standard-IDs beginnen mit `sensor.solaredge_`; bei Namenskonflikt
 | `last_update` | Sichtbarer relativer Aktualisierungstext |
 | `scraper_last_success`, `scraper_last_attempt` | UTC-Zeitstempel |
 | `scraper_status`, `scraper_response_time` | Status und Abrufdauer in Sekunden |
-| `energy_gap_count` | Fehlende Tage außerhalb des Nachholfensters |
+| `energy_gap_count` | Fehlende historische Tage und Tage mit ausstehender erneuter Prüfung |
 
 Für die tagesgenaue Zuordnung im Energie-Dashboard die drei importierten **Tagesgenau**-Quellen auswählen; [Anleitung](https://github.com/dr8ecker/solaredge_web/blob/main/solaredge_web/HISTORY.md). Die ersten drei MQTT-Gesamtzähler bleiben eine Alternative mit Zuordnung zum Abrufzeitpunkt. Sie besitzen `energy`, `total` und `kWh`, ohne regelmäßige Resets. Den Gesamt-Hausverbrauch nicht zusätzlich als einzelnes Gerät zählen. Ab 0.3.3 erhält die nicht angezeigte Gegenrichtung **0 W**, wenn genau eine Import-/Export-Richtung mit gültiger positiver Leistung sichtbar ist: Einspeisung bedeutet 0 W Netzbezug, Netzbezug bedeutet 0 W Einspeisung. Fehlende, unlesbare, negative oder mehrdeutige Flussangaben bleiben unavailable. Eine allein angezeigte 0 W erlaubt keine Aussage über eine unbeschriftete Gegenrichtung. Die Energiewerte stammen davon unabhängig aus Tages-Tooltips. Keine Batteriesensoren. Details: [ENERGY-DESIGN.md](https://github.com/dr8ecker/solaredge_web/blob/main/solaredge_web/ENERGY-DESIGN.md).
 

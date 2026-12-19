@@ -83,6 +83,22 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(totals['pv_energy_total'],9)
         self.assertTrue(ledger.state['gaps'])
 
+    def test_deferred_history_keeps_validated_totals_and_is_retried_after_restart(self):
+        first = sample('2026-10-01', 10)
+        today = sample('2026-10-03', 3)
+        ledger = EnergyLedger(self.config)
+        ledger.apply([first])
+        totals, _ = ledger.apply([today], pending_days=ledger.needed_days(today.day))
+        self.assertEqual(totals['pv_energy_total'], 13)
+        self.assertEqual(ledger.state['gaps'], ['2026-10-01', '2026-10-02'])
+        self.assertNotIn('2026-10-02', ledger.state['days'])
+
+        ledger = EnergyLedger(self.config)
+        self.assertEqual(ledger.needed_days(today.day), [date(2026, 10, 1), date(2026, 10, 2)])
+        totals, _ = ledger.apply([sample('2026-10-01', 11), sample('2026-10-02', 2), today])
+        self.assertEqual(totals['pv_energy_total'], 16)
+        self.assertEqual(ledger.state['gaps'], [])
+
     def test_wrong_plant_and_backward_clock_rejected(self):
         ledger = EnergyLedger(self.config)
         ledger.apply([sample('2026-10-02',12)])

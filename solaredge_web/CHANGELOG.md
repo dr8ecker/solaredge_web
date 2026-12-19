@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.22
+
+- Wenn der heutige Abruf vollständig ist, werden seine Messwerte auch bei einem Auslesefehler an einem historischen Tag veröffentlicht. Bereits bestätigte historische Werte bleiben erhalten. Die ausstehende Abfrage bleibt als Lücke sichtbar und wird innerhalb von `history_days` bei regulären Abrufen wiederholt.
+
 ## 0.3.21
 
 - Die Tooltip-Auslesung verwendet dieselben sichtbaren Elemente für die Wartebedingung und die Messwertauswahl. Mehrfach gerenderter identischer Text zählt einmal. Widersprüchliche Angaben bleiben ein Fehler.

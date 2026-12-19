@@ -15,8 +15,10 @@ from app.diagnostics import failure_details
 from app.navigator import SolarEdgeNavigator
 from app.runner import run_normal
 from app.parser import ParseError, ValueParser
-from app.models import ScrapeResult
-from datetime import datetime
+from app.models import DayEnergy, ScrapeResult
+from app.energy import ENERGY_KEYS, EnergyLedger
+from datetime import datetime, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 
@@ -240,6 +242,33 @@ class BrowserRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(secret, json.dumps(report))
         ledger.apply.assert_not_called()
         self.assertFalse(any(call.kwargs.get('solar_success') for call in publisher.update.call_args_list))
+
+    async def test_historical_tooltip_failure_still_publishes_today_and_retries_the_day(self):
+        config = replace(self.manager.config, history_import=False)
+        today = datetime.now(ZoneInfo(config.site_timezone)).date()
+        yesterday = today - timedelta(days=1)
+        ledger = EnergyLedger(config)
+        ledger.apply([DayEnergy(yesterday, dict.fromkeys(ENERGY_KEYS, Decimal(7)), {})])
+        current_sample = DayEnergy(today, dict.fromkeys(ENERGY_KEYS, Decimal(2)), {})
+        scraper = Mock(select_today=AsyncMock(return_value=today), live=AsyncMock(return_value=ScrapeResult()),
+                       previous_day=AsyncMock(), day_energy=AsyncMock(side_effect=[
+                           current_sample, ParseError('Multiple bar segments report the same energy direction',
+                                                 field='production_card')]))
+        browser = Mock(connected=True, usable=True, stage='not_started', page_crashed=False,
+                       idle=AsyncMock(), close=AsyncMock())
+        publisher = Mock(connected=True, base='solaredge/test', start=AsyncMock(), close=AsyncMock())
+        with (patch('app.runner.BrowserManager', return_value=browser),
+              patch('app.runner.SolarEdgeLogin', return_value=Mock(ensure=AsyncMock(), save=AsyncMock())),
+              patch('app.runner.SolarEdgeNavigator', return_value=Mock(open_dashboard=AsyncMock())),
+              patch('app.runner.SolarEdgeScraper', return_value=scraper),
+              patch('app.runner.MqttPublisher', return_value=publisher),
+              patch('app.runner.check_challenge', new_callable=AsyncMock)):
+            self.assertEqual(await run_normal(config, once=True), 0)
+        (published,) = (call.args[0] for call in publisher.update.call_args_list if call.kwargs.get('solar_success'))
+        self.assertEqual(published['grid_export_energy_today'], 2)
+        self.assertEqual(published['grid_export_energy_total'], 9)
+        self.assertEqual(published['energy_gap_count'], 1)
+        self.assertEqual(EnergyLedger(config).needed_days(today), [yesterday])
 
     async def test_diagnostic_write_failure_does_not_end_or_flood_retries(self):
         await self.manager.start()

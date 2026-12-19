@@ -216,7 +216,8 @@ class SolarEdgeScraper:
             else:
                 fields.append(key)
                 if key in parts:
-                    raise ParseError('Multiple bar segments report the same energy direction', field=card_name)
+                    raise ParseError('Multiple bar segments report the same energy direction', field=card_name,
+                                     bar_hover_candidate_count=len(positions), bar_tooltip_fields=fields)
                 parts[key] = ValueParser.parse(text, 'kWh', field=key)
                 if (position['single'] and re.match(r'^\s*100(?:[.,]0+)?\s*%', text)
                         and parts[key].value == total.value):
